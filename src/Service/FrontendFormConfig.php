@@ -275,8 +275,13 @@ class FrontendFormConfig {
     
     $configs = [];
     foreach ($finder as $file) {
-      /** @var class-string $className */
-      $className = 'App\\Entity\\' . $file->getBasename('.php');
+      // Le namespace suit l'arborescence (ex. Traits/Foo.php → App\Entity\Traits\Foo).
+      $relativePath = $file->getRelativePath();
+      $className = 'App\\Entity\\' . ($relativePath !== '' ? str_replace('/', '\\', $relativePath) . '\\' : '') . $file->getBasename('.php');
+      // Ignore les traits, interfaces, enums et fichiers sans classe.
+      if (!class_exists($className)) {
+        continue;
+      }
       /**
        *
        * @var EntityConfigView|null $config

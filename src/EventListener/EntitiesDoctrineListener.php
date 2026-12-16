@@ -49,13 +49,17 @@ class EntitiesDoctrineListener {
    * @param PostFlushEventArgs $args
    */
   public function postFlush(PostFlushEventArgs $args): void {
-    foreach ($this->collectedEntities as $entity) {
+    // On détache la liste AVANT de distribuer : un listener peut relancer un
+    // flush (ex. génération d'alias), dont le postFlush imbriqué vidait la
+    // liste en cours de parcours et consommait les événements des entités
+    // suivantes ; seuls les événements de la première entité étaient traités.
+    $entities = $this->collectedEntities;
+    $this->collectedEntities = [];
+    foreach ($entities as $entity) {
       $events = $entity->pullDomainEvents();
       foreach ($events as $event) {
         $this->dispatcher->dispatch($event);
       }
     }
-    // Important : on nettoie après le flush
-    $this->collectedEntities = [];
   }
 }

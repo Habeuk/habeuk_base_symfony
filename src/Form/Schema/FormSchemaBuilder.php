@@ -24,6 +24,12 @@ use Doctrine\ORM\Mapping\ManyToMany;
 
 class FormSchemaBuilder {
 
+  /**
+   * Préfixe de bloc de FilesUploadJsType (habeuk/file-uploader-bundle).
+   * Détecté par son préfixe pour ne pas dépendre du bundle d'upload.
+   */
+  private const FILES_UPLOAD_JS_PREFIX = 'files_upload_js';
+
   public function __construct(private FormFactoryInterface $formFactory, private FieldMapperPrimeVue $fieldMapper,
     private ValidationExtractor $validationExtractor) {}
 
@@ -85,6 +91,9 @@ class FormSchemaBuilder {
       ];
       if (isset($validations[$fieldName])) {
         $field['validations'] = $validations[$fieldName];
+      }
+      if ($config->getType()->getBlockPrefix() === self::FILES_UPLOAD_JS_PREFIX) {
+        $field = $this->enhanceFilesUploadField($field, $options);
       }
       switch ($type) {
         case CountryType::class:
@@ -152,6 +161,33 @@ class FormSchemaBuilder {
       $fields[] = $field;
     }
     return $fields;
+  }
+
+  /**
+   * Champ FilesUploadJsType : rendu par le composant "file_upload" du frontend,
+   * enrichi des options d'upload et de la saisie d'une description par fichier.
+   *
+   * @param array<mixed> $field
+   * @param array<mixed> $options
+   * @return array<mixed>
+   */
+  private function enhanceFilesUploadField(array $field, array $options): array {
+    if (! isset($options['attr']['data-primevui'])) {
+      $field['type'] = 'file_upload';
+    }
+    $field['cardinality'] = ! empty($options['multiple']) ? -1 : 1;
+    $field['accept'] = implode(',', $options['mime_types'] ?? [
+      'image/*'
+    ]);
+    $field['max_size'] = $options['max_size'] ?? null;
+    $field['file_type'] = $options['type'] ?? null;
+    $field['with_description'] = (bool) ($options['with_description'] ?? false);
+    $field['description_label'] = $options['description_label'] ?? null;
+    $field['description_placeholder'] = $options['description_placeholder'] ?? null;
+    if ($field['placeholder'] === null && isset($options['text_display_upload'])) {
+      $field['placeholder'] = $options['text_display_upload'];
+    }
+    return $field;
   }
 
   /**
