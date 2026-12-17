@@ -214,6 +214,11 @@ abstract class BaseApiCrud extends BaseApi {
       $entityOld = $this->entityManager->getRepository($entityClass)->find($data['id']);
       if ($entityOld === null)
         throw new \Exception("L'entité n'existe plus");
+      // Contrôle sur l'état d'origine, avant toute fusion des données reçues.
+      $accessOld = $this->entityAccessChecker->checkEntityData($entityOld, $user, PermissionEnum::EDIT);
+      if (! $accessOld->granted) {
+        throw new \RuntimeException($accessOld->message);
+      }
       // on remplace les champs simples.( texte, number ... ).
       $prepareEntity = $this->apiDatasMapper->fromDtoMergeToEntity($dto, $entityOld);
       // on remplace les champs Reference.

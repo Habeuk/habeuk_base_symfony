@@ -13,7 +13,7 @@ final readonly class UserVisibilityFilter extends AbstractQueryVisibilityFilter 
   }
   
   public function apply(QueryBuilder $qb, BaseUser $user, string $rootAlias, string $entityClass): void {
-    if (! $user->isSuperAdmin()) {
+    if (! $user->isAdmin()) {
       $qb->andWhere("$rootAlias.id = :user_id")->setParameter('user_id', $user->getId());
     }
   }

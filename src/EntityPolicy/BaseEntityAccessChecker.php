@@ -2,7 +2,6 @@
 declare(strict_types = 1);
 namespace Habeuk\HbkSymfony\EntityPolicy;
 
-use Habeuk\HbkSymfony\Contract\BaseEntityInterface;
 use Habeuk\HbkSymfony\Contract\OwnerInterface;
 use Habeuk\HbkSymfony\DTO\Security\AccessCheckResult;
 use Habeuk\HbkSymfony\Shared\Doctrine\BaseUser;
@@ -12,7 +11,9 @@ use Habeuk\HbkSymfony\Enum\PermissionEnum;
 use Habeuk\HbkSymfony\Enum\RoleInterface;
 use Habeuk\HbkSymfony\Repository\BaseRepository;
 use Habeuk\HbkSymfony\ViewModel\EntityConfigView;
+use Habeuk\HbkSymfony\EntityPolicy\Contract\OwnershipResolverInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
 
 abstract readonly class BaseEntityAccessChecker implements EntityAccessCheckerInterface {
 
@@ -21,7 +22,9 @@ abstract readonly class BaseEntityAccessChecker implements EntityAccessCheckerIn
    * @param class-string<RoleInterface> $roleClass
    */
   public function __construct(private EntityConfigProvider $entityConfigProvider, private EntityConfigurationValidator $configurationValidator,
-    private EntityManagerInterface $entityManager, #[Autowire('%hbk_symfony.role_class%')] private string $roleClass) {}
+    private EntityManagerInterface $entityManager, #[Autowire('%hbk_symfony.role_class%')] private string $roleClass,
+    /** @var iterable<OwnershipResolverInterface> */
+    #[AutowireIterator(OwnershipResolverInterface::TAG)] private iterable $ownershipResolvers = []) {}
 
   /**
    *
@@ -102,12 +105,17 @@ abstract readonly class BaseEntityAccessChecker implements EntityAccessCheckerIn
   private function checkScope(object|string $entity, EntityConfigView $entityConfig, BaseUser $user, PermissionEnum $action): ?AccessCheckResult {
     if (is_string($entity))
       return null;
-    if ($entity instanceof BaseEntityInterface) {
+    // Les administrateurs gèrent tous les contenus (modération, support).
+    if ($user->isAdmin()) {
       return null;
+    }
+    // Un compte n'est accessible qu'à son titulaire, quelle que soit la portée.
+    if ($entity instanceof BaseUser) {
+      return $this->checkAccount($entity, $user, $action);
     }
     $scope = $entityConfig->getScope();
     if ($scope->isPersonal()) {
-      return $this->checkPersonalScope($entity, $user);
+      return $this->checkPersonalScope($entity, $user, $action);
     }
     if ($scope->isGlobal()) {
       return $this->checkGlobalScope($entity, $entityConfig, $user, $action);
@@ -118,8 +126,8 @@ abstract readonly class BaseEntityAccessChecker implements EntityAccessCheckerIn
     return AccessCheckResult::denied("Aucun scope n'est definie");
   }
 
-  private function checkPersonalScope(object $entityInstance, BaseUser $user): ?AccessCheckResult {
-    return $this->checkOwnership($entityInstance, $user);
+  private function checkPersonalScope(object $entityInstance, BaseUser $user, PermissionEnum $action): ?AccessCheckResult {
+    return $this->checkOwnership($entityInstance, $user, $action);
   }
 
   /**
@@ -182,7 +190,7 @@ abstract readonly class BaseEntityAccessChecker implements EntityAccessCheckerIn
     if (! $this->actionRequiresOwnership($action, $entityConfig)) {
       return null;
     }
-    return $this->checkOwnership($entityInstance, $user);
+    return $this->checkOwnership($entityInstance, $user, $action);
   }
 
   /**
@@ -204,8 +212,34 @@ abstract readonly class BaseEntityAccessChecker implements EntityAccessCheckerIn
     ], true);
   }
 
-  private function checkOwnership(object $entityInstance, BaseUser $user): ?AccessCheckResult {
-    /** @var OwnerInterface $entityInstance */
+  /**
+   * Un utilisateur ne voit, ne modifie et ne supprime que son propre compte ;
+   * la création de comptes passe par l'inscription, pas par le CRUD générique.
+   */
+  private function checkAccount(BaseUser $account, BaseUser $user, PermissionEnum $action): ?AccessCheckResult {
+    if ($action !== PermissionEnum::CREATE && $account->getId() !== null && $account->getId() === $user->getId()) {
+      return null;
+    }
+    return AccessCheckResult::denied('Vous ne pouvez agir que sur votre propre compte.');
+  }
+
+  private function checkOwnership(object $entityInstance, BaseUser $user, PermissionEnum $action): ?AccessCheckResult {
+    // Partage défini par l'application (équipe, organisation…), consulté en premier.
+    foreach ($this->ownershipResolvers as $resolver) {
+      if (! $resolver->supports($entityInstance)) {
+        continue;
+      }
+      $granted = $resolver->isGranted($entityInstance, $user, $action);
+      if ($granted === true) {
+        return null;
+      }
+      if ($granted === false) {
+        return AccessCheckResult::denied('Vous n’avez pas les droits nécessaires sur cette ressource.');
+      }
+    }
+    if (! $entityInstance instanceof OwnerInterface) {
+      return AccessCheckResult::denied('Cette ressource n’a pas de propriétaire : action réservée aux administrateurs.');
+    }
     if ($entityInstance->isOwner($user)) {
       return null;
     }
